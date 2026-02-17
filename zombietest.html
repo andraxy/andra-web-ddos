@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Zombie Apocalypse Shooter</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { margin: 0; overflow: hidden; background: #1a1a1a; }
+    canvas { display: block; }
+    #gameUI { position: absolute; top: 0; left: 0; right: 0; padding: 10px; z-index: 10; }
+    .health-bar { width: 200px; height: 20px; background: #333; border: 2px solid #fff; }
+    .health-fill { height: 100%; background: linear-gradient(to right, #ff3333, #ff6666); transition: width 0.3s; }
+    #gameOver {
+      position: absolute;
+      top: 50%; left: 50%; transform: translate(-50%, -50%);
+      background: rgba(0,0,0,0.9);
+      color: white;
+      padding: 30px;
+      border-radius: 10px;
+      text-align: center;
+      display: none;
+      z-index: 20;
+    }
+    .restart-btn {
+      background: #ff4444;
+      color: white;
+      padding: 10px 20px;
+      border: none;
+      border-radius: 5px;
+      cursor: pointer;
+      margin-top: 15px;
+      font-weight: bold;
+    }
+    .restart-btn:hover { background: #ff6666; }
+  </style>
+</head>
+<body>
+  <div id="gameUI">
+    <div class="flex justify-between items-center text-white">
+      <div class="flex items-center">
+        <span class="mr-2 font-bold">Score:</span>
+        <span id="score" class="font-bold text-yellow-300">0</span>
+      </div>
+      <div class="flex items-center">
+        <span class="mr-2 font-bold">Health:</span>
+        <div class="health-bar">
+          <div id="healthFill" class="health-fill" style="width: 100%"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <canvas id="gameCanvas"></canvas>
+  
+  <div id="gameOver">
+    <h2 class="text-3xl font-bold mb-4">GAME OVER</h2>
+    <p class="text-xl mb-2">Final Score: <span id="finalScore" class="text-yellow-300 font-bold">0</span></p>
+    <button class="restart-btn" onclick="restartGame()">Play Again</button>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreElement = document.getElementById('score');
+    const healthFill = document.getElementById('healthFill');
+    const gameOverScreen = document.getElementById('gameOver');
+    const finalScoreElement = document.getElementById('finalScore');
+
+    // Set canvas size
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+
+    // Game assets
+    const assets = {};
+    let assetsLoaded = 0;
+    const totalAssets = 2;
+
+    // Load player sprite
+    const playerSprite = new Image();
+    playerSprite.src = 'https://opengameart.org/sites/default/files/player-with-gun.png';
+    playerSprite.onload = () => {
+      assets.player = playerSprite;
+      assetsLoaded++;
+      checkAllAssetsLoaded();
+    };
+    playerSprite.onerror = () => {
+      console.error("Failed to load player sprite");
+      assets.player = null;
+      assetsLoaded++;
+      checkAllAssetsLoaded();
+    };
+
+    // Load zombie sprite
+    const zombieSprite = new Image();
+    zombieSprite.src = 'https://opengameart.org/sites/default/files/zombie-sprite.png';
+    zombieSprite.onload = () => {
+      assets.zombie = zombieSprite;
+      assetsLoaded++;
+      checkAllAssetsLoaded();
+    };
+    zombieSprite.onerror = () => {
+      console.error("Failed to load zombie sprite");
+      assets.zombie = null;
+      assetsLoaded++;
+      checkAllAssetsLoaded();
+    };
+
+    function checkAllAssetsLoaded() {
+      if (assetsLoaded === totalAssets) {
+        initGame();
+      }
+    }
+
+    // Game state
+    let gameRunning = true;
+    let score = 0;
+    let playerHealth = 100;
+
+    // Player object
+    const player = {
+      x: canvas.width / 2 - 20,
+      y: canvas.height - 120,
+      width: 40,
+      height: 60,
+      speed: 8,
+      direction: 'right',
+      currentFrame: 0,
+      frameCount: 4,
+      animSpeed: 10,
+      lastFrameUpdate: 0
+    };
+
+    // Bullets array
+    const bullets = [];
+    
+    // Zombies array
+    const zombies = [];
+    let zombieSpawnTimer = 0;
+    const zombieSpawnInterval = 60; // frames
+
+    // Touch controls
+    let touchX = 0;
+    let touchY = 0;
+
+    // Initialize game
+    function initGame() {
+      canvas.addEventListener('touchstart', handleTouchStart);
+      canvas.addEventListener('touchmove', handleTouchMove);
+      canvas.addEventListener('touchend', handleTouchEnd);
+      
+      window.addEventListener('resize', () => {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        player.y = canvas.height - 120;
+      });
+      
+      gameLoop();
+    }
+
+    function handleTouchStart(e) {
+      const touch = e.touches[0];
+      touchX = touch.clientX;
+      touchY = touch.clientY;
+    }
+
+    function handleTouchMove(e) {
+      e.preventDefault();
+      const touch = e.touches[0];
+      movePlayer(touch.clientX, touch.clientY);
+    }
+
+    function handleTouchEnd() {
+      shootBullet();
+    }
+
+    function movePlayer(x, y) {
+      // Move horizontally
+      if (x < player.x) {
+        player.x -= player.speed;
+        player.direction = 'left';
+      } else if (x > player.x + player.width) {
+        player.x += player.speed;
+        player.direction = 'right';
+      }
+      
+      // Constrain player to canvas
+      player.x = Math.max(0, Math.min(canvas.width - player.width, player.x));
+    }
+
+    function shootBullet() {
+      if (!gameRunning) return;
+      
+      bullets.push({
+        x: player.x + (player.direction === 'right' ? player.width : 0) + player.width/2 - 2,
+        y: player.y + player.height/2,
+        width: 4,
+        height: 15,
+        speed: 12,
+        direction: player.direction
+      });
+    }
+
+    function createZombie() {
+      zombies.push({
+        x: Math.random() * (canvas.width - 50),
+        y: -50,
+        width: 40,
+        height: 60,
+        speed: 1 + Math.random() * 1.5,
+        health: 1,
+        currentFrame: 0,
+        frameCount: 4,
+        animSpeed: 15,
+        lastFrameUpdate: 0
+      });
+    }
+
+    function drawSprite(image, x, y, width, height, frameX, frameY, frameWidth, frameHeight) {
+      ctx.drawImage(
+        image,
+        frameX * frameWidth,
+        frameY * frameHeight,
+        frameWidth,
+        frameHeight,
+        x,
+        y,
+        width,
+        height
+      );
+    }
+
+    function drawPlayer(timestamp) {
+      if (!assets.player) {
+        // Fallback to rectangle
+        ctx.fillStyle = '#4ade80';
+        ctx.fillRect(player.x, player.y, player.width, player.height);
+        ctx.fillStyle = '#000';
+        ctx.font = '16px Arial';
+        ctx.fillText('🔫', player.x + 12, player.y + 35);
+        return;
+      }
+      
+      const frameWidth = assets.player.width / player.frameCount;
+      const frameHeight = assets.player.height;
+      
+      // Update animation
+      if (timestamp - player.lastFrameUpdate > player.animSpeed) {
+        player.currentFrame = (player.currentFrame + 1) % player.frameCount;
+        player.lastFrameUpdate = timestamp;
+      }
+      
+      ctx.save();
+      if (player.direction === 'left') {
+        ctx.translate(player.x + player.width, player.y);
+        ctx.scale(-1, 1);
+        drawSprite(assets.player, 0, 0, player.width, player.height, 
+                   player.currentFrame, 0, frameWidth, frameHeight);
+      } else {
+        drawSprite(assets.player, player.x, player.y, player.width, player.height, 
+                   player.currentFrame, 0, frameWidth, frameHeight);
+      }
+      ctx.restore();
+    }
+
+    function drawZombie(zombie, timestamp) {
+      if (!assets.zombie) {
+        // Fallback to rectangle
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(zombie.x, zombie.y, zombie.width, zombie.height);
+        return;
+      }
+      
+      const frameWidth = assets.zombie.width / zombie.frameCount;
+      const frameHeight = assets.zombie.height;
+      
+      // Update animation
+      if (timestamp - zombie.lastFrameUpdate > zombie.animSpeed) {
+        zombie.currentFrame = (zombie.currentFrame + 1) % zombie.frameCount;
+        zombie.lastFrameUpdate = timestamp;
+      }
+      
+      drawSprite(assets.zombie, zombie.x, zombie.y, zombie.width, zombie.height,
+                 zombie.currentFrame, 0, frameWidth, frameHeight);
+    }
+
+    function gameLoop(timestamp) {
+      if (!gameRunning) return;
+      
+      // Clear canvas
+      ctx.fillStyle = '#2d3748';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      
+      // Draw ground
+      ctx.fillStyle = '#1f2937';
+      ctx.fillRect(0, canvas.height - 60, canvas.width, 60);
+      
+      // Draw player
+      drawPlayer(timestamp);
+      
+      // Update and draw bullets
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        const bullet = bullets[i];
+        bullet.x += bullet.direction === 'right' ? bullet.speed : -bullet.speed;
+        
+        // Draw bullet
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(bullet.x, bullet.y, bullet.width, bullet.height);
+        
+        // Remove off-screen bullets
+        if (bullet.x < 0 || bullet.x > canvas.width) {
+          bullets.splice(i, 1);
+          continue;
+        }
+        
+        // Check collision with zombies
+        for (let j = zombies.length - 1; j >= 0; j--) {
+          const zombie = zombies[j];
+          if (
+            bullet.x < zombie.x + zombie.width &&
+            bullet.x + bullet.width > zombie.x &&
+            bullet.y < zombie.y + zombie.height &&
+            bullet.y + bullet.height > zombie.y
+          ) {
+            zombies.splice(j, 1);
+            bullets.splice(i, 1);
+            score += 100;
+            scoreElement.textContent = score;
+            break;
+          }
+        }
+      }
+      
+      // Spawn zombies
+      zombieSpawnTimer++;
+      if (zombieSpawnTimer >= zombieSpawnInterval) {
+        createZombie();
+        zombieSpawnTimer = 0;
+        
+        // Increase difficulty over time
+        if (zombieSpawnInterval > 30) {
+          zombieSpawnInterval -= 0.5;
+        }
+      }
+      
+      // Update and draw zombies
+      for (let i = zombies.length - 1; i >= 0; i--) {
+        const zombie = zombies[i];
+        zombie.y += zombie.speed;
+        
+        // Draw zombie
+        drawZombie(zombie, timestamp);
+        
+        // Remove zombies that go off screen
+        if (zombie.y > canvas.height) {
+          zombies.splice(i, 1);
+          playerHealth -= 10;
+          updateHealth();
+          continue;
+        }
+        
+        // Check collision with player
+        if (
+          player.x < zombie.x + zombie.width &&
+          player.x + player.width > zombie.x &&
+          player.y < zombie.y + zombie.height &&
+          player.y + player.height > zombie.y
+        ) {
+          zombies.splice(i, 1);
+          playerHealth -= 20;
+          updateHealth();
+          
+          if (playerHealth <= 0) {
+            endGame();
+          }
+        }
+      }
+      
+      requestAnimationFrame(gameLoop);
+    }
+
+    function updateHealth() {
+      healthFill.style.width = `${playerHealth}%`;
+      
+      if (playerHealth < 30) {
+        healthFill.style.background = 'linear-gradient(to right, #ff3333, #ff6666)';
+      } else if (playerHealth < 60) {
+        healthFill.style.background = 'linear-gradient(to right, #ff9900, #ffcc00)';
+      }
+    }
+
+    function endGame() {
+      gameRunning = false;
+      finalScoreElement.textContent = score;
+      gameOverScreen.style.display = 'block';
+    }
+
+    function restartGame() {
+      // Reset game state
+      gameRunning = true;
+      score = 0;
+      playerHealth = 100;
+      scoreElement.textContent = score;
+      updateHealth();
+      
+      // Clear entities
+      bullets.length = 0;
+      zombies.length = 0;
+      zombieSpawnTimer = 0;
+      zombieSpawnInterval = 60;
+      
+      // Reset player position
+      player.x = canvas.width / 2 - 20;
+      player.y = canvas.height - 120;
+      
+      // Hide game over screen
+      gameOverScreen.style.display = 'none';
+      
+      // Restart game loop
+      requestAnimationFrame(gameLoop);
+    }
+  </script>
+</body>
+</html>
